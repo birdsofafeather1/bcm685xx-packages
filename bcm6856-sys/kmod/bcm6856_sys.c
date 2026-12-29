@@ -121,6 +121,7 @@
 #define LED_HW_STATUS			0xc8U
 #define LED_PAR_OUT_STATUS		0xd4U
 #define LED_TEWA_LAN_HW_MASK		0x00000148U	/* BIT(3)|BIT(6)|BIT(8) */
+#define LED_TEWA_1102G_LAN_HW_MASK	0x00000348U	/* BIT(3)|BIT(6)|BIT(8)|BIT(9) */
 #define LED_TEWA_HW_POLARITY		0xc0000000U	/* OEM hw-polarity-quirk */
 
 /* CPU BIU_PLL (PMB 0x0026 Classic BPCM), BIU_BPCM (0x0027), BIUCFG_Aux, SSBM & Maestro PMC */
@@ -888,28 +889,36 @@ static int bcm6856_set_slic_reset(struct bcm6856_sys_priv *priv, bool hold_low)
 
 static int bcm6856_hw_lan_leds_init(struct bcm6856_sys_priv *priv)
 {
-	static const u32 lan_led_pins[] = { 48U, 51U, 53U };
+	static const u32 lan_led_pins_1108v[] = { 48U, 51U, 53U };
+	static const u32 lan_led_pins_1102g[] = { 48U, 51U, 53U, 54U };
+	bool quad_egphy = of_machine_is_compatible("tianyi,tewa-1102g");
+	const u32 *pins = quad_egphy ? lan_led_pins_1102g : lan_led_pins_1108v;
+	size_t npins = quad_egphy ? ARRAY_SIZE(lan_led_pins_1102g) :
+				    ARRAY_SIZE(lan_led_pins_1108v);
+	u32 mask = quad_egphy ? LED_TEWA_1102G_LAN_HW_MASK :
+				LED_TEWA_LAN_HW_MASK;
 	u32 v;
 	size_t i;
 
 	if (!priv->led_ctrl)
 		return -ENODEV;
 
-	for (i = 0; i < ARRAY_SIZE(lan_led_pins); i++)
-		bcm6856_xrdp_set_pinmux(lan_led_pins[i], 2U);
+	for (i = 0; i < npins; i++)
+		bcm6856_xrdp_set_pinmux(pins[i], 2U);
 
 	writel_relaxed(LED_TEWA_HW_POLARITY, priv->led_ctrl + LED_HW_POLARITY);
 	v = readl_relaxed(priv->led_ctrl + LED_HW_LED_EN);
-	writel_relaxed(v | LED_TEWA_LAN_HW_MASK, priv->led_ctrl + LED_HW_LED_EN);
-	/* TEWA-1108V parallel LAN LEDs are active_low: PAR_POLARITY bit = 0 */
+	writel_relaxed(v | mask, priv->led_ctrl + LED_HW_LED_EN);
+	/* TEWA-1108V / TEWA-1102G parallel LAN LEDs are active_low: PAR_POLARITY bit = 0 */
 	v = readl_relaxed(priv->led_ctrl + LED_PAR_POLARITY);
-	writel_relaxed(v & ~LED_TEWA_LAN_HW_MASK,
-		       priv->led_ctrl + LED_PAR_POLARITY);
+	writel_relaxed(v & ~mask, priv->led_ctrl + LED_PAR_POLARITY);
 	wmb();
 
 	priv->hw_lan_leds_enabled = true;
 	dev_info(priv->dev,
-		 "HW LAN LED offload active (eth1..3 GPIOs 53/51/48, hw_en=0x%08x pol=0x%08x par=0x%08x hw_sts=0x%08x p_out=0x%08x)\n",
+		 "HW LAN LED offload active (%s, hw_en=0x%08x pol=0x%08x par=0x%08x hw_sts=0x%08x p_out=0x%08x)\n",
+		 quad_egphy ? "eth0..3 GPIOs 54/53/51/48" :
+			      "eth1..3 GPIOs 53/51/48",
 		 readl_relaxed(priv->led_ctrl + LED_HW_LED_EN),
 		 readl_relaxed(priv->led_ctrl + LED_HW_POLARITY),
 		 readl_relaxed(priv->led_ctrl + LED_PAR_POLARITY),
